@@ -1,6 +1,7 @@
 import os
 import json
 import uuid
+import math
 import random
 import threading
 import time
@@ -11,11 +12,14 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 from kafka import KafkaProducer
 from dotenv import load_dotenv
+from pymongo import MongoClient
 
 load_dotenv()
 
 KAFKA_BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP", "kafka:9092")
 KAFKA_TOPIC     = os.getenv("KAFKA_TOPIC", "transactions")
+FRAUD_FEATURES_TOPIC = os.getenv("FRAUD_FEATURES_TOPIC", "fraud_features")
+MONGO_URI = os.getenv("MONGO_URI", "mongodb://mongodb:27017/")
 APP_ID          = os.getenv("APP_ID", "ingestion-service-1")
 # Rate: one transaction every N seconds (float allowed). Default 0.5
 TX_INTERVAL_SEC = float(os.getenv("TX_INTERVAL_SEC", "0.5"))
@@ -56,6 +60,50 @@ def create_producer() -> KafkaProducer:
             time.sleep(4)
 
 producer = create_producer()
+mongo_client = MongoClient(MONGO_URI)
+feature_collection = mongo_client["fraud_detection"]["features"]
+
+
+def _make_feature_record(tx: dict) -> dict:
+    """Build the features needed by the dashboard and existing fraud model."""
+    timestamp = datetime.fromisoformat(tx["timestamp"])
+    latitude = math.radians(tx["location"]["lat"])
+    longitude = math.radians(tx["location"]["lon"])
+    distance = 6371 * 2 * math.asin(math.sqrt(
+        math.sin(latitude / 2) ** 2
+        + math.cos(latitude) * math.sin(longitude / 2) ** 2
+    ))
+    amount = float(tx["amount"])
+    return {
+        "transaction_id": tx["transaction_id"],
+        "timestamp": tx["timestamp"],
+        "user_id": tx["user_id"],
+        "amount": amount,
+        "amount_log": math.log1p(amount),
+        "currency": tx["currency"],
+        "merchant": tx["merchant"],
+        "channel": tx["channel"],
+        "is_international": tx["is_international"],
+        "is_high_value": amount > 1000,
+        "hour_of_day": timestamp.hour,
+        "day_of_week": ((timestamp.weekday() + 1) % 7) + 1,
+        "distance_from_origin_km": round(distance, 2),
+        "rapid_fire": tx.get("rapid_fire", False),
+        "tx_count_10min": tx.get("tx_count_10min", 1),
+        "avg_amount_10min": tx.get("avg_amount_10min", amount),
+        "unique_merchants_10min": tx.get("unique_merchants_10min", 1),
+    }
+
+
+def _publish_transaction(tx: dict) -> None:
+    """Store chart features and feed the existing prediction consumer."""
+    key = str(tx["user_id"]).encode("utf-8")
+    feature_record = _make_feature_record(tx)
+    feature_collection.replace_one(
+        {"transaction_id": tx["transaction_id"]}, feature_record, upsert=True
+    )
+    producer.send(KAFKA_TOPIC, value=tx, key=key)
+    producer.send(FRAUD_FEATURES_TOPIC, value=feature_record, key=key)
 
 # ──────────────────────────────────────────────
 # Synthetic transaction generator
@@ -77,6 +125,12 @@ def _make_transaction(fraud_hint: bool = False) -> dict:
         },
         "channel":        random.choice(["web", "mobile", "pos"]),
         "is_international": is_intl,
+        # These activity signals are passed to the model; ordinary transactions
+        # start with a single purchase and the burst generator updates them below.
+        "rapid_fire": False,
+        "tx_count_10min": 1,
+        "avg_amount_10min": amount,
+        "unique_merchants_10min": 1,
     }
 
 
@@ -92,15 +146,20 @@ def _auto_generate():
             # simulate rapid-fire: same user_id, many transactions quickly
             if random.random() < 0.08:
                 uid = tx["user_id"]
-                for _ in range(random.randint(3, 6)):
-                    rapid_tx = _make_transaction(fraud_hint=True)
+                burst_size = random.randint(3, 6)
+                for _ in range(burst_size):
+                    # Mix expensive and ordinary purchases so alert factors and
+                    # the recommended actions are not identical on every burst.
+                    rapid_tx = _make_transaction(fraud_hint=random.random() < 0.5)
                     rapid_tx["user_id"] = uid
-                    producer.send(KAFKA_TOPIC, value=rapid_tx,
-                                  key=str(uid).encode())
+                    rapid_tx["rapid_fire"] = True
+                    rapid_tx["tx_count_10min"] = burst_size
+                    rapid_tx["avg_amount_10min"] = rapid_tx["amount"]
+                    rapid_tx["unique_merchants_10min"] = random.randint(2, burst_size)
+                    _publish_transaction(rapid_tx)
                     time.sleep(0.05)
 
-            producer.send(KAFKA_TOPIC, value=tx,
-                          key=str(tx["user_id"]).encode())
+            _publish_transaction(tx)
         except Exception as e:
             print(f"[auto-gen] error: {e}")
         time.sleep(TX_INTERVAL_SEC)
@@ -144,9 +203,14 @@ def ingest(tx: Transaction):
     if not payload.get("transaction_id"):
         payload["transaction_id"] = str(uuid.uuid4())
     try:
+        payload["avg_amount_10min"] = payload.get("avg_amount_10min") or payload["amount"]
+        feature_record = _make_feature_record(payload)
+        feature_collection.replace_one(
+            {"transaction_id": payload["transaction_id"]}, feature_record, upsert=True
+        )
+        producer.send(KAFKA_TOPIC, value=payload, key=str(payload["user_id"]).encode("utf-8"))
         future = producer.send(
-            KAFKA_TOPIC,
-            value=payload,
+            FRAUD_FEATURES_TOPIC, value=feature_record,
             key=str(payload["user_id"]).encode("utf-8"),
         )
         meta = future.get(timeout=5)

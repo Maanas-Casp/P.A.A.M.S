@@ -1,0 +1,6 @@
+# The existing services use Python 3.10; keep this environment isolated from them.
+qiskit==1.2.4
+qiskit-aer==0.15.1
+matplotlib==3.9.2
+numpy==1.26.4
+pylatexenc==2.10

@@ -35,6 +35,18 @@ function formatCurrency(amount, currency = "INR") {
   }).format(amount);
 }
 
+function FraudRateTooltip({ active, payload, label }) {
+  if (!active || !payload?.length) return null;
+  const row = payload[0].payload;
+  return (
+    <div style={{ background: "white", border: "1px solid #E5E7EB", borderRadius: 8, padding: "0.7rem 0.9rem", boxShadow: "0 4px 12px rgba(0,0,0,0.1)" }}>
+      <p style={{ color: "#64748B", fontSize: "0.75rem", marginBottom: 4 }}>{label} hour-of-day</p>
+      <p style={{ color: "#DC2626", fontSize: "0.95rem", fontWeight: 700 }}>{row.fraud_rate_pct.toFixed(1)}% fraud alert rate</p>
+      <p style={{ color: "#475569", fontSize: "0.75rem", marginTop: 3 }}>{row.fraud.toLocaleString()} alerts / {row.total.toLocaleString()} transactions</p>
+    </div>
+  );
+}
+
 // ─── MetricCard ────────────────────────────────────────────────────────────────
 const MetricCard = ({ title, value, icon: Icon, color, subtitle }) => (
   <div style={{
@@ -98,6 +110,18 @@ const AlertCard = ({ alert }) => {
           <Clock style={{ width: 12, height: 12 }} />
           {alert.time || new Date(alert.created_at || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
         </span>
+      </div>
+
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "0.45rem", marginBottom: "0.55rem", fontSize: "0.7rem" }}>
+        <span style={{ background: "#EFF6FF", color: "#1D4ED8", padding: "3px 7px", borderRadius: 6 }}>
+          Classical {alert.classical_fraud_probability == null ? "—" : `${(alert.classical_fraud_probability * 100).toFixed(1)}%`}
+        </span>
+        <span style={{ background: "#F3E8FF", color: "#7E22CE", padding: "3px 7px", borderRadius: 6 }}>
+          Quantum {alert.quantum_fraud_probability == null ? "—" : `${(alert.quantum_fraud_probability * 100).toFixed(1)}%`}
+        </span>
+        {alert.fraud_probability != null && <span style={{ color: "#475569", padding: "3px 2px" }}>
+          Blended score {(alert.fraud_probability * 100).toFixed(1)}%
+        </span>}
       </div>
 
       {/* Risk tags */}
@@ -227,11 +251,11 @@ function App() {
     </span>;
 
   return (
-    <div style={{ minHeight: "100vh", background: "#F9FAFB", padding: "2rem" }}>
-      <div style={{ maxWidth: 1280, margin: "0 auto" }}>
+    <div className="app-shell" style={{ background: "#F9FAFB" }}>
+      <div className="app-container">
 
         {/* ── Header ── */}
-        <header style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "2rem" }}>
+        <header className="app-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "2rem" }}>
           <div>
             <h1 style={{ fontSize: "1.75rem", fontWeight: 800, color: "#111827", letterSpacing: "-0.02em" }}>
               P.A.A.M.S — Fraud Detection System
@@ -241,6 +265,9 @@ function App() {
             </p>
           </div>
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <span style={{ background: "#FFF7ED", color: "#9A3412", fontSize: "0.72rem", fontWeight: 700, padding: "3px 9px", borderRadius: 20, border: "1px solid #FED7AA" }}>
+              SYNTHETIC DEMO DATA
+            </span>
             {wsIndicator}
             <span style={{ background: "#DBEAFE", color: "#1D4ED8", fontSize: "0.75rem", fontWeight: 600, padding: "3px 10px", borderRadius: 20, border: "1px solid #BFDBFE" }}>
               System Online
@@ -249,11 +276,12 @@ function App() {
         </header>
 
         {/* ── Tabs ── */}
-        <div style={{ display: "flex", gap: "0.75rem", marginBottom: "2rem" }}>
+        <div className="app-tabs" style={{ display: "flex", gap: "0.75rem", marginBottom: "2rem" }}>
           {[
             { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
             { id: "fraud_data", label: "Fraud Data & Actions", icon: List },
             { id: "model", label: "Model Performance", icon: TrendingUp },
+            { id: "quantum", label: "Quantum Lab Guide", icon: Activity },
           ].map(({ id, label, icon: Icon }) => (
             <button key={id} onClick={() => setActiveTab(id)} style={{
               display: "flex", alignItems: "center", gap: 6,
@@ -280,22 +308,24 @@ function App() {
               <MetricCard title="System Load" value={stats.system_load} icon={Activity} color="#F59E0B" />
             </div>
 
-            <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: "1.5rem" }}>
+            <div className="dashboard-layout">
               {/* Chart */}
               <div style={{ background: "white", padding: "1.5rem", borderRadius: 12, boxShadow: "0 1px 6px rgba(0,0,0,0.08)", border: "1px solid #F3F4F6" }}>
-                <h2 style={{ fontSize: "1rem", fontWeight: 700, color: "#111827", marginBottom: "1rem" }}>
-                  Transaction Volume — Hourly
+                <h2 style={{ fontSize: "1rem", fontWeight: 700, color: "#111827", marginBottom: "0.25rem" }}>
+                  Fraud Alert Rate by Hour of Day
                 </h2>
+                <p style={{ color: "#6B7280", fontSize: "0.75rem", marginBottom: "0.8rem" }}>
+                  Alerts ÷ transactions; hover to see both counts. One percentage scale keeps the ratio honest.
+                </p>
                 <div style={{ height: 280 }}>
                   <ResponsiveContainer width="100%" height="100%">
                     <LineChart data={data}>
                       <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F3F4F6" />
                       <XAxis dataKey="time" axisLine={false} tickLine={false} tick={{ fill: "#9CA3AF", fontSize: 11 }} />
-                      <YAxis axisLine={false} tickLine={false} tick={{ fill: "#9CA3AF", fontSize: 11 }} />
-                      <Tooltip contentStyle={{ borderRadius: 8, border: "none", boxShadow: "0 4px 12px rgba(0,0,0,0.1)" }} />
+                      <YAxis domain={[0, "auto"]} axisLine={false} tickLine={false} tick={{ fill: "#9CA3AF", fontSize: 11 }} tickFormatter={value => `${value}%`} />
+                      <Tooltip content={<FraudRateTooltip />} />
                       <Legend iconType="circle" />
-                      <Line type="monotone" dataKey="normal" stroke="#10B981" strokeWidth={2.5} dot={false} name="Safe" />
-                      <Line type="monotone" dataKey="fraud" stroke="#EF4444" strokeWidth={2.5} dot={false} name="Fraud" />
+                      <Line type="monotone" dataKey="fraud_rate_pct" stroke="#DC2626" strokeWidth={2.5} dot={{ r: 3 }} activeDot={{ r: 5 }} name="Fraud alert rate" />
                     </LineChart>
                   </ResponsiveContainer>
                 </div>
@@ -343,7 +373,7 @@ function App() {
                 <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.83rem" }}>
                   <thead>
                     <tr style={{ background: "#F9FAFB", borderBottom: "2px solid #E5E7EB" }}>
-                      {["Severity", "Merchant", "Amount", "Risk Factors", "Time", "Recommended Action"].map(h => (
+                      {["Severity", "Merchant", "Amount", "Classical / Quantum / Blend", "Risk Factors", "Time", "Recommended Action"].map(h => (
                         <th key={h} style={{ padding: "0.75rem 1rem", textAlign: "left", fontWeight: 700, color: "#374151", fontSize: "0.75rem", textTransform: "uppercase", letterSpacing: "0.04em" }}>{h}</th>
                       ))}
                     </tr>
@@ -370,6 +400,13 @@ function App() {
                           </td>
                           <td style={{ padding: "0.75rem 1rem", fontWeight: 600, color: "#DC2626" }}>
                             {formatCurrency(alert.amount, alert.currency)}
+                          </td>
+                          <td style={{ padding: "0.75rem 1rem", whiteSpace: "nowrap", fontSize: "0.75rem" }}>
+                            <span style={{ color: "#1D4ED8" }}>{alert.classical_fraud_probability == null ? "—" : `${(alert.classical_fraud_probability * 100).toFixed(0)}%`}</span>
+                            <span style={{ color: "#94A3B8" }}> / </span>
+                            <span style={{ color: "#7E22CE" }}>{alert.quantum_fraud_probability == null ? "—" : `${(alert.quantum_fraud_probability * 100).toFixed(0)}%`}</span>
+                            <span style={{ color: "#94A3B8" }}> / </span>
+                            <strong>{alert.fraud_probability == null ? "—" : `${(alert.fraud_probability * 100).toFixed(0)}%`}</strong>
                           </td>
                           <td style={{ padding: "0.75rem 1rem" }}>
                             <div style={{ display: "flex", flexWrap: "wrap", gap: 3 }}>
@@ -400,18 +437,24 @@ function App() {
         {activeTab === "model" && (
           <div style={{ display: "grid", gap: "1.25rem" }}>
             <div style={{ background: "white", borderRadius: 12, padding: "1.5rem", boxShadow: "0 1px 6px rgba(0,0,0,0.08)" }}>
-              <h2 style={{ fontWeight: 700, color: "#111827", marginBottom: "1rem" }}>ML Model Performance</h2>
+              <h2 style={{ fontWeight: 700, color: "#111827", marginBottom: "0.5rem" }}>ML Model Performance</h2>
+              <p style={{ color: "#92400E", background: "#FFFBEB", border: "1px solid #FDE68A", borderRadius: 8, padding: "0.75rem 1rem", marginBottom: "1rem", fontSize: "0.84rem", lineHeight: 1.5 }}>
+                Demo only: every score uses synthetic data and rule-generated labels. The classical reports use 20 test rows; the quantum report uses its own 40-row holdout. These results do not establish real-world fraud detection or quantum advantage.
+              </p>
               {!modelMetrics
                 ? <p style={{ color: "#9CA3AF" }}>Loading metrics…</p>
                 : Object.entries(modelMetrics).map(([name, m]) => (
                   <div key={name} style={{ marginBottom: "1.5rem", paddingBottom: "1.5rem", borderBottom: "1px solid #F3F4F6" }}>
                     <h3 style={{ fontWeight: 700, color: "#1D4ED8", marginBottom: "0.75rem" }}>{name}</h3>
+                    {m.kind === "quantum" && <p style={{ color: "#475569", fontSize: "0.82rem", marginBottom: "0.75rem" }}>
+                      {m.qubits} simulated qubits · {m.support} held-out synthetic rows · features: {(m.encoded_features || []).join(", ")}
+                    </p>}
                     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px,1fr))", gap: "0.75rem" }}>
                       {[
                         ["Accuracy", ((m.accuracy || 0) * 100).toFixed(1) + "%"],
-                        ["Precision", ((m.report?.["1"]?.precision || 0) * 100).toFixed(1) + "%"],
-                        ["Recall", ((m.report?.["1"]?.recall || 0) * 100).toFixed(1) + "%"],
-                        ["F1 Score", ((m.report?.["1"]?.["f1-score"] || 0) * 100).toFixed(1) + "%"],
+                        ["Precision", ((m.kind === "quantum" ? m.precision : m.report?.["1"]?.precision || 0) * 100).toFixed(1) + "%"],
+                        ["Recall", ((m.kind === "quantum" ? m.recall : m.report?.["1"]?.recall || 0) * 100).toFixed(1) + "%"],
+                        ["F1 Score", ((m.kind === "quantum" ? m.f1 : m.report?.["1"]?.["f1-score"] || 0) * 100).toFixed(1) + "%"],
                       ].map(([label, val]) => (
                         <div key={label} style={{ background: "#EFF6FF", borderRadius: 8, padding: "0.75rem 1rem", textAlign: "center" }}>
                           <p style={{ color: "#1D4ED8", fontSize: "1.3rem", fontWeight: 800 }}>{val}</p>
@@ -422,6 +465,40 @@ function App() {
                   </div>
                 ))
               }
+            </div>
+          </div>
+        )}
+
+        {activeTab === "quantum" && (
+          <div style={{ display: "grid", gap: "1.25rem" }}>
+            <div style={{ background: "white", borderRadius: 12, padding: "1.5rem", boxShadow: "0 1px 6px rgba(0,0,0,0.08)" }}>
+              <h2 style={{ fontWeight: 700, color: "#111827", marginBottom: "0.6rem" }}>How the quantum model participates in fraud scoring</h2>
+              <p style={{ color: "#4B5563", lineHeight: 1.7 }}>
+                Each transaction is now scored by two paths. The existing scikit-learn model produces a classical risk probability. A Qiskit statevector simulator encodes four transaction features into a quantum feature map. A logistic classifier trained on quantum-kernel similarities returns a quantum probability. The alert score is an equal-weight average of those two probabilities.
+              </p>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(230px,1fr))", gap: "1rem", marginTop: "1.25rem" }}>
+                {[
+                  ["Four input features", "Amount (log-scaled), distance, international flag, and rapid-fire flag are scaled to angles from 0 to π. Each angle controls rotations on one of four qubits."],
+                  ["Circuit and entanglement", "The circuit applies Hadamard and data-dependent rotations, then entangling CNOT and phase gates. This creates a statevector whose amplitudes depend on the combination of transaction features."],
+                  ["Quantum kernel", "The model compares a transaction's statevector with labeled training statevectors. Squared overlap (fidelity) is the kernel similarity. A logistic classifier learns how those similarities separate the two synthetic classes."],
+                  ["Quantum risk number", "The quantum fraud probability is the classifier's estimated class-1 probability from the fidelity similarities. It is a model output, not a qubit measurement count and not proof a transaction is fraudulent."],
+                  ["Blended alert score", "The displayed fraud_probability is 50% classical probability + 50% quantum-kernel probability. The current demo alerts when that average is at least 50%. The two component scores are shown separately on each alert."],
+                  ["State vector", "For a single qubit, [a, b] are probability amplitudes for |0⟩ and |1⟩. In the older H|0⟩ teaching exercise, both are about 0.7071. The fraud model uses a four-qubit statevector internally."],
+                  ["Probability", "Square each amplitude's magnitude: |0.7071|² ≈ 0.5. This means a 50% chance of measuring that outcome."],
+                  ["Shot counts", "A 1,024-shot run of a 50/50 state might show 507 zeros and 517 ones. Counts vary by sampling; they should add to 1,024."],
+                  ["Bell-state result", "The entangled pair ideally gives 00 and 11 about 50% each, and never 01 or 10. The paired outcomes are correlated."],
+                  ["Training label caveat", "This demo trains the quantum classifier on generated rows labeled by a simple synthetic rule. It demonstrates the end-to-end model path; it is not trained on verified, real fraud outcomes."],
+                  ["Accuracy / precision / recall / F1", "These summarize held-out synthetic examples only. They are not per-transaction outputs and do not establish real-world accuracy or quantum advantage."],
+                ].map(([title, body]) => (
+                  <div key={title} style={{ background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 9, padding: "1rem" }}>
+                    <h3 style={{ color: "#1D4ED8", fontWeight: 700, marginBottom: "0.45rem" }}>{title}</h3>
+                    <p style={{ color: "#475569", fontSize: "0.86rem", lineHeight: 1.6 }}>{body}</p>
+                  </div>
+                ))}
+              </div>
+              <p style={{ color: "#64748B", fontSize: "0.84rem", marginTop: "1rem" }}>
+                Presentation summary: “We encode four transaction signals into four simulated qubits. Entangling gates create a feature map. A fidelity kernel compares that quantum representation to labeled examples, and a logistic classifier turns similarity into a quantum risk score. We blend that score equally with the classical model and show both.” This is a hybrid educational prototype running in classical simulation, not quantum hardware or a demonstrated advantage.
+              </p>
             </div>
           </div>
         )}

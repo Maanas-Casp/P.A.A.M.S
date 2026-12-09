@@ -34,7 +34,7 @@ services:
     image: apache/spark:3.5.1
     command: /opt/spark/bin/spark-class org.apache.spark.deploy.master.Master
     ports:
-      - "8080:8080"
+      - "8082:8080"
       - "7077:7077"
 
   spark-worker:
@@ -52,12 +52,15 @@ services:
   ingestion-service:
     build: ./ingestion-service
     ports:
-      - "8000:8000"
+      - "8002:8000"
     environment:
       KAFKA_BOOTSTRAP: kafka:9092
       KAFKA_TOPIC: transactions
+      FRAUD_FEATURES_TOPIC: fraud_features
+      MONGO_URI: mongodb://mongodb:27017/
     depends_on:
       - kafka
+      - mongodb
 
   consumer-service:
     # Consumes raw transactions and saves to Mongo (Legacy path)
@@ -71,7 +74,9 @@ services:
       - mongodb
 
   spark-streaming:
-    # Feature Engineering
+    # Optional Spark path; the demo uses ingestion's direct local feature stream.
+    profiles:
+      - spark-streaming
     build: ./spark-streaming
     environment:
       KAFKA_BOOTSTRAP: kafka:9092
@@ -92,6 +97,7 @@ services:
       KAFKA_TOPIC: fraud_features
       MONGO_URI: mongodb://mongodb:27017/
       MODEL_PATH: /app/fraud_model.pkl
+      PYTHONPATH: /opt/quantum-site-packages
     depends_on:
       - kafka
       - mongodb
@@ -99,7 +105,9 @@ services:
     # For this demo, we can mount it from local or copy it in Dockerfile.
     # The Dockerfile copies it, but we need to generate it first!
     volumes:
-      - ./models/fraud_model.pkl:/app/fraud_model.pkl
+      - ./fraud_model.pkl:/app/fraud_model.pkl:ro
+      # Reuse the project's isolated Qiskit install (Python 3.10) in the worker.
+      - ./.venv-quantum/lib/python3.10/site-packages:/opt/quantum-site-packages:ro
 
   dashboard-api:
     build: ./dashboard-api
@@ -109,11 +117,13 @@ services:
       MONGO_URI: mongodb://mongodb:27017/
     depends_on:
       - mongodb
+    volumes:
+      - ./model_metrics.json:/app/model_metrics.json:ro
 
   frontend:
     build: ./frontend
     ports:
-      - "3000:80"
+      - "3001:80"
     depends_on:
       - ingestion-service
 

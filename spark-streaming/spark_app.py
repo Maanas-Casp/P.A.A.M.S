@@ -43,7 +43,11 @@ tx_schema = StructType([
     StructField("timestamp", StringType()),
     StructField("location", location_schema),
     StructField("channel", StringType()),
-    StructField("is_international", BooleanType())
+    StructField("is_international", BooleanType()),
+    StructField("rapid_fire", BooleanType()),
+    StructField("tx_count_10min", IntegerType()),
+    StructField("avg_amount_10min", DoubleType()),
+    StructField("unique_merchants_10min", IntegerType())
 ])
 
 def haversine(lat, lon):
@@ -92,9 +96,14 @@ final_df = features.select(
     "merchant",
     "channel",
     "is_international",
+    "is_high_value",
     "hour_of_day",
     "day_of_week",
-    "distance_from_origin_km"
+    "distance_from_origin_km",
+    "rapid_fire",
+    "tx_count_10min",
+    "avg_amount_10min",
+    "unique_merchants_10min"
 )
 
 def write_to_mongo(batch_df, batch_id):

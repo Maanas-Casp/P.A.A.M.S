@@ -4,6 +4,7 @@ import joblib
 import pandas as pd
 from kafka import KafkaConsumer
 from pymongo import MongoClient
+from quantum_classifier import QuantumKernelFraudModel
 
 # Configuration
 KAFKA_BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP", "kafka:9092")
@@ -28,6 +29,19 @@ except Exception as e:
 # MongoDB Connection
 client = MongoClient(MONGO_URI)
 collection = client[DB_NAME][COLLECTION_NAME]
+model_runs = client[DB_NAME]["model_runs"]
+
+# The quantum score is a real inference input to the demo's blended decision,
+# but its training labels are synthetic. Keep this caveat visible in the UI.
+quantum_model = QuantumKernelFraudModel()
+quantum_metrics = {key: value for key, value in quantum_model.metrics.items() if key != "model"}
+model_runs.delete_many({"model": quantum_model.metrics["model"]})
+model_runs.replace_one(
+    {"model": "quantum-fraud-demo"},
+    {"model": "quantum-fraud-demo", **quantum_metrics},
+    upsert=True,
+)
+print(f"Quantum classifier ready: {quantum_model.metrics}")
 
 # Kafka Consumer - with retry loop
 import time
@@ -76,8 +90,12 @@ for message in consumer:
         df = pd.DataFrame([features_dict])
         
         # Predict
-        prediction = int(model.predict(df)[0])
-        probability = float(model.predict_proba(df)[0][1])
+        classical_probability = float(model.predict_proba(df)[0][1])
+        quantum_probability = quantum_model.predict_probability(features_dict)
+        # Equal-weight blend for a transparent demo. This is not a calibrated
+        # production threshold; the dashboard exposes both component scores.
+        probability = (classical_probability + quantum_probability) / 2
+        prediction = int(probability >= 0.5)
         
         # Log if fraud
         if prediction == 1:
@@ -114,6 +132,9 @@ for message in consumer:
                 "merchant": data.get("merchant"),
                 "timestamp": data.get("timestamp"), # Original timestamp
                 "fraud_probability": probability,
+                "classical_fraud_probability": classical_probability,
+                "quantum_fraud_probability": quantum_probability,
+                "decision_method": "50/50 classical + quantum-kernel demo blend",
                 "risk_factors": risk_factors,
                 "suggestion": " ".join(suggestions),
                 "created_at": pd.Timestamp.now().isoformat()

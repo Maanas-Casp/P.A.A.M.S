@@ -69,7 +69,7 @@ def get_metrics():
     # Fraud per hour
     fraud_pipeline = [
         {"$group": {
-            "_id":   {"$hour": {"$toDate": "$timestamp"}},
+            "_id":   {"$hour": {"$toDate": "$created_at"}},
             "fraud": {"$sum": 1},
         }},
     ]
@@ -78,10 +78,15 @@ def get_metrics():
 
     data = []
     for h in range(24):
+        fraud_count = fraud_buckets.get(h, 0)
+        total_count = max(buckets.get(h, 0), fraud_count)
+        safe_count = max(0, total_count - fraud_count)
         data.append({
-            "time":   f"{h:02d}:00",
-            "normal": buckets.get(h, 0),
-            "fraud":  fraud_buckets.get(h, 0),
+            "time": f"{h:02d}:00",
+            "normal": safe_count,
+            "fraud": fraud_count,
+            "total": total_count,
+            "fraud_rate_pct": round(100 * fraud_count / total_count, 1) if total_count else 0,
         })
 
     # If no real data yet, return empty (do NOT fake it)
@@ -107,7 +112,22 @@ def get_model_metrics():
     for p in MODEL_METRICS_PATHS:
         if Path(p).exists():
             with open(p) as f:
-                return json.load(f)
+                metrics = json.load(f)
+                quantum = db.model_runs.find_one({"model": "quantum-fraud-demo"}, {"_id": 0, "model": 0})
+                if quantum:
+                    metrics["Quantum fidelity-kernel classifier"] = {
+                        "kind": "quantum",
+                        "accuracy": quantum.get("accuracy", 0),
+                        "precision": quantum.get("precision", 0),
+                        "recall": quantum.get("recall", 0),
+                        "f1": quantum.get("f1", 0),
+                        "support": quantum.get("test_rows", 0),
+                        "qubits": quantum.get("qubits", 4),
+                        "encoded_features": quantum.get("encoded_features", []),
+                        "label_source": quantum.get("label_source", "synthetic demo"),
+                        "inference": quantum.get("inference", "local simulator"),
+                    }
+                return metrics
     return {}
 
 # ── WebSocket: push new alerts to connected clients ───────────────────────────
